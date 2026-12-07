@@ -130,7 +130,7 @@ service cloud.firestore {
         && request.auth.uid in request.resource.data.teacherUids
         && request.resource.data.title is string
         && request.resource.data.title.size() >= 1
-        && request.resource.data.title.size() <= 120&& request.resource.data.title.size() <= 120 request.resource.data.title.size() <= 200        // 앱은 40자까지(한글 40자·이모지 40개도 통과)          // UTF-8 바이트 기준(한글 40자)
+        && request.resource.data.title.size() <= 120          // UTF-8 바이트 기준(한글 40자)
         && request.resource.data.teacherHash is string
         && request.resource.data.teacherHash.size() >= 20
         && request.resource.data.teacherSalt is string
@@ -153,7 +153,7 @@ service cloud.firestore {
              .hasOnly(['title', 'theme', 'bgm', 'bgmSeq', 'showAiFriends', 'chatEnabled', 'maxWishesPerUser', 'bannedWords', 'updatedAt',
                        'customTracks', 'bgmCustomUrl', 'ended', 'endedAt'])
         && request.resource.data.title is string
-        && request.resource.data.title.size() <= 120&& request.resource.data.title.size() <= 120 request.resource.data.title.size() <= 200        // 앱은 40자까지(한글 40자·이모지 40개도 통과)
+        && request.resource.data.title.size() <= 120
         && request.resource.data.theme in ['christmas', 'rapunzel', 'meadow']
         && validBgm(request.resource.data.bgm)
         && request.resource.data.showAiFriends is bool
@@ -297,8 +297,8 @@ service cloud.firestore {
     // 수업 공유 (jjuyalove/classlink) — 같은 프로젝트(christmas-wish-6bd1a) 공용
     //   저장 위치: class_share_links/{linkId}  ← 올린 수업 링크(버튼 이름·주소·시각)
     //   학생은 읽기만 하고, 링크 등록·삭제는 교사용 화면(?t=1)에서 한다.
-    //   앱의 교사용 화면은 기본 주소(https://jjuyalove.github.io/classlink/)와 분리되어 있고,
-    //   학생 화면에는 올리기·삭제 버튼이 아예 그려지지 않는다.
+    //   앱의 교사용 화면은 학생 기본 주소와 분리되어 있고, 학생 화면에는 올리기·삭제 버튼이
+    //   아예 그려지지 않는다.
     //
     //   한계(정직하게 남깁니다)
     //     Firestore 규칙은 '이 요청이 교사용 화면에서 왔다'를 알 수 없습니다.
@@ -310,11 +310,11 @@ service cloud.firestore {
     match /class_share_links/{linkId} {
       allow read: if signedIn();
 
-      // 올리기: 버튼 이름(1~120바이트)·http(s) 주소·시각·작성자만
+      // 올리기: 버튼 이름·http(s) 주소·시각·작성자만
       allow create: if signedIn()
         && request.resource.data.title is string
         && request.resource.data.title.size() >= 1
-        && request.resource.data.title.size() <= 120&& request.resource.data.title.size() <= 120 request.resource.data.title.size() <= 200        // 앱은 40자까지(한글 40자·이모지 40개도 통과)
+        && request.resource.data.title.size() <= 200      // 앱은 40자까지만 받는다(한글 40자·이모지 40개도 통과)
         && request.resource.data.url is string
         && request.resource.data.url.size() >= 8
         && request.resource.data.url.size() <= 2000
