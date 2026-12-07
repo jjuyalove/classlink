@@ -36,7 +36,7 @@ rules_version = '2';
 // 2026-12-01 추가: 1인당 소원 개수(maxWishesPerUser, 1~30 정수)를 강사 설정에서 바꿀 수 있게
 //   방 문서 update 허용 목록에 넣었습니다. 값이 없으면 앱이 기본 5개로 봅니다.
 //   비서실(digang_office_*) 4개 컬렉션 허용은 그대로 둡니다.
-// 2026-12-08 추가: 「수업 공유」(jjuyalove/class) 앱이 쓰는 class_share_links 컬렉션을 맨 아래에
+// 2026-12-08 추가: 「수업 공유」(jjuyalove/classlink) 앱이 쓰는 class_share_links 컬렉션을 맨 아래에
 //   덧붙였습니다. 그 위의 크리스마스 소원 나무·비서실 규칙은 2026-12-01 판과 한 줄도 다르지 않습니다.
 // =============================================================
 
@@ -294,10 +294,10 @@ service cloud.firestore {
     match /digang_office_memos/{docId}       { allow read, write: if signedIn(); }
 
     // -------------------------------------------------------------
-    // 수업 공유 (jjuyalove/class) — 같은 프로젝트(christmas-wish-6bd1a) 공용
+    // 수업 공유 (jjuyalove/classlink) — 같은 프로젝트(christmas-wish-6bd1a) 공용
     //   저장 위치: class_share_links/{linkId}  ← 올린 수업 링크(버튼 이름·주소·시각)
     //   학생은 읽기만 하고, 링크 등록·삭제는 교사용 화면(?t=1)에서 한다.
-    //   앱의 교사용 화면은 기본 주소(https://jjuyalove.github.io/class/)와 분리되어 있고,
+    //   앱의 교사용 화면은 기본 주소(https://jjuyalove.github.io/classlink/)와 분리되어 있고,
     //   학생 화면에는 올리기·삭제 버튼이 아예 그려지지 않는다.
     //
     //   한계(정직하게 남깁니다)

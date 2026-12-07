@@ -3,8 +3,8 @@
 수업 중에 학생에게 나눠 줄 링크를 버튼으로 올려 두는 페이지입니다.
 짧은 주소 하나로 학생 화면과 교사용 화면을 함께 씁니다.
 
-- 학생 화면(기본 주소): https://jjuyalove.github.io/class/
-- 교사용 화면: https://jjuyalove.github.io/class/?t=1 (또는 학생 화면 오른쪽 위 `교사용` 버튼)
+- 학생 화면(기본 주소): https://jjuyalove.github.io/classlink/
+- 교사용 화면: https://jjuyalove.github.io/classlink/?t=1 (또는 학생 화면 오른쪽 위 `교사용` 버튼)
 
 ## 쓰는 법
 1. 교사용 화면에서 버튼 이름(선택)과 링크 주소를 넣고 **올리기**를 누릅니다.
