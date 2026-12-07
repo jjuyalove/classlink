@@ -45,7 +45,7 @@
 
         <!-- 교사 화면: 상단 도구 -->
         <div id="teacherControls" class="hidden items-center gap-1.5 shrink-0">
-            <span id="connBadge" class="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span id="connBadge" class="hidden items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>실시간
             </span>
             <button type="button" onclick="openQrModal()"
@@ -263,13 +263,11 @@ function applyViewMode() {
     const shareText = document.getElementById('studentShareUrlText');
     if (shareText) shareText.textContent = studentUrl();
 
-    if (isTeacher && isPreviewStudent) {
-        // 미리보기 중에도 규칙 안내는 교사가 알아야 하므로 보여 준다(학생 화면에는 숨김)
+    if (isTeacher && !isPreviewStudent) {
         updateNotice();
-    } else if (student) {
-        hideNotice();
     } else {
-        updateNotice();
+        // 학생 화면(미리보기 포함)에는 규칙 안내를 보이지 않는다 = 학생이 보는 화면과 똑같이
+        hideNotice();
     }
 }
 
@@ -299,6 +297,7 @@ function hideNotice() {
 function setConnBadge(on) {
     const b = document.getElementById('connBadge');
     b.classList.toggle('hidden', !on);
+    b.classList.toggle('inline-flex', on);
 }
 
 /* ---------------- 로컬 저장(미리보기) ---------------- */
