@@ -130,7 +130,7 @@ service cloud.firestore {
         && request.auth.uid in request.resource.data.teacherUids
         && request.resource.data.title is string
         && request.resource.data.title.size() >= 1
-        && request.resource.data.title.size() <= 120          // UTF-8 바이트 기준(한글 40자)
+        && request.resource.data.title.size() <= 120&& request.resource.data.title.size() <= 120 request.resource.data.title.size() <= 200        // 앱은 40자까지(한글 40자·이모지 40개도 통과)          // UTF-8 바이트 기준(한글 40자)
         && request.resource.data.teacherHash is string
         && request.resource.data.teacherHash.size() >= 20
         && request.resource.data.teacherSalt is string
@@ -153,7 +153,7 @@ service cloud.firestore {
              .hasOnly(['title', 'theme', 'bgm', 'bgmSeq', 'showAiFriends', 'chatEnabled', 'maxWishesPerUser', 'bannedWords', 'updatedAt',
                        'customTracks', 'bgmCustomUrl', 'ended', 'endedAt'])
         && request.resource.data.title is string
-        && request.resource.data.title.size() <= 120
+        && request.resource.data.title.size() <= 120&& request.resource.data.title.size() <= 120 request.resource.data.title.size() <= 200        // 앱은 40자까지(한글 40자·이모지 40개도 통과)
         && request.resource.data.theme in ['christmas', 'rapunzel', 'meadow']
         && validBgm(request.resource.data.bgm)
         && request.resource.data.showAiFriends is bool
@@ -314,7 +314,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.title is string
         && request.resource.data.title.size() >= 1
-        && request.resource.data.title.size() <= 120
+        && request.resource.data.title.size() <= 120&& request.resource.data.title.size() <= 120 request.resource.data.title.size() <= 200        // 앱은 40자까지(한글 40자·이모지 40개도 통과)
         && request.resource.data.url is string
         && request.resource.data.url.size() >= 8
         && request.resource.data.url.size() <= 2000
