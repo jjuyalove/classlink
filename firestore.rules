@@ -1,0 +1,338 @@
+rules_version = '2';
+
+// =============================================================
+// 크리스마스 소원 나무 — 수업 방(rooms) 구조 보안 규칙
+//
+// 저장 위치
+//   artifacts/{appId}/public/data/rooms/{roomId}                  ← 수업 방 문서(이름·테마·음악·강사 정보·채팅 설정·1인당 소원 개수·금지어·종료)
+//   artifacts/{appId}/public/data/rooms/{roomId}/audio_chunks/{id}← 우리 반 음악 파일 조각(최대 5MB를 384KB씩)
+//   artifacts/{appId}/public/data/rooms/{roomId}/players/{uid}    ← 참가자 캐릭터(자기 문서만)
+//   artifacts/{appId}/public/data/rooms/{roomId}/wishes/{id}      ← 하늘로 띄운 소원 풍등
+//   artifacts/{appId}/public/data/rooms/{roomId}/tree_wishes/{id} ← 나무에 건 소원 카드
+//   artifacts/{appId}/public/data/rooms/{roomId}/chats/{id}       ← 실시간 채팅
+//
+// 원칙
+//   1. 수업 참여자(익명 로그인)는 자기 수업의 소원·채팅을 읽고 '새로 쓰기'만 할 수 있다.
+//   2. 방 설정 변경과 소원 삭제는 만든 사람(ownerUid) 또는
+//      강사 비밀번호를 확인해 등록된 기기(teacherUids)만 할 수 있다.
+//      단, 소원 하나는 그 소원을 쓴 본인(authorUid)도 지울 수 있다.
+//   3. players 문서는 자기 uid 문서만 쓸 수 있다.
+//      단, 방의 강사 기기(teacherUids)는 남의 캐릭터를 '기본 캐릭터로 되돌리는' 것만 할 수 있다
+//      (직접 그린 그림 지우기 — 이름·위치·역할은 못 바꾼다).
+//   4. 그 밖의 경로(예전 단일 방 roomConfig/main 등)는 모두 막는다(맨 아래 기본 거부).
+//   5. 수업 삭제(강사)는 방 안의 모든 하위 컬렉션(tree_wishes·wishes·chats·players·audio_chunks)과
+//      방 문서를 차례로 지운다. 삭제 권한은 만든 사람(ownerUid) 또는 강사 기기(teacherUids).
+//
+// 한계(정직하게 남깁니다)
+//   Firestore 규칙은 비밀번호 자체를 검증할 수 없습니다. 그래서 '강사 비밀번호가 맞다'는
+//   판단은 앱(브라우저)이 PBKDF2 해시를 대조해 하고, 규칙은 그 결과로 자기 uid를
+//   teacherUids에 '추가'하는 것만 허용합니다. 즉 수업 코드를 아는 사람이 개발자 도구로
+//   규칙을 우회해 자기 uid를 강사 목록에 넣는 것까지는 막지 못합니다.
+//   (기존 규칙처럼 '로그인만 하면 전부 삭제 가능'한 상태보다는 훨씬 좁지만, 완전한 서버 검증은
+//    Cloud Functions + App Check가 있어야 가능합니다.)
+//
+// 2026-11-29 정리: 소원(wishes·tree_wishes)·채팅·음악 검사를 함수로 모아 중복을 없앴습니다.
+//   규칙이 허용하는 범위는 이전과 같습니다(더 넓히지도, 좁히지도 않음).
+// 2026-12-01 추가: 1인당 소원 개수(maxWishesPerUser, 1~30 정수)를 강사 설정에서 바꿀 수 있게
+//   방 문서 update 허용 목록에 넣었습니다. 값이 없으면 앱이 기본 5개로 봅니다.
+//   비서실(digang_office_*) 4개 컬렉션 허용은 그대로 둡니다.
+// 2026-12-08 추가: 「수업 공유」(jjuyalove/class) 앱이 쓰는 class_share_links 컬렉션을 맨 아래에
+//   덧붙였습니다. 그 위의 크리스마스 소원 나무·비서실 규칙은 2026-12-01 판과 한 줄도 다르지 않습니다.
+// =============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------
+    // 공통 검사 함수
+    // ---------------------------------------------------------
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // 이름·작성자: 문자열 1~40바이트(한글 13자)
+    function validName(v) {
+      return v is string && v.size() >= 1 && v.size() <= 40;
+    }
+
+    // 글(소원·채팅): 문자열 1~20000바이트 (앱은 '글자 수'로만 제한한다)
+    function validText(v) {
+      return v is string && v.size() >= 1 && v.size() <= 20000;
+    }
+
+    // 기본 배경음악 4가지 또는 강사가 넣은 곡(custom:{id})
+    function validBgm(v) {
+      return v in ['xmas', 'tangled', 'wind', 'off']
+        || (v is string && v.matches('custom:[A-Za-z0-9_-]{1,40}'));
+    }
+
+    // 금지어 목록은 없거나(비어 있거나) 문자열 60개까지
+    function validBannedWords(d) {
+      return !('bannedWords' in d)
+        || (d.bannedWords is list && d.bannedWords.size() <= 60);
+    }
+
+    // 채팅 켜기/끄기 값은 없거나 bool
+    function validChatEnabled(d) {
+      return !('chatEnabled' in d) || d.chatEnabled is bool;
+    }
+
+    // 1인당 소원 개수는 없거나(기본 5) 1~30 사이 정수
+    function validMaxWishesPerUser(d) {
+      return !('maxWishesPerUser' in d)
+        || (d.maxWishesPerUser is int
+            && d.maxWishesPerUser >= 1
+            && d.maxWishesPerUser <= 30);
+    }
+
+    // 소원 카드·풍등은 모양이 같다: 쓴 사람 이름·uid·글·시각
+    function validWishData(d) {
+      return validName(d.author)
+        && d.authorUid is string
+        && d.authorUid == request.auth.uid
+        && validText(d.text)
+        && d.createdAt is int;
+    }
+
+    // 채팅 한 줄: 이름·글·시각 (uid는 앱이 화면 표시용으로만 함께 보낸다)
+    function validChatData(d) {
+      return validName(d.author)
+        && validText(d.text)
+        && d.createdAt is int;
+    }
+
+    // ---- 수업 방 문서 ----
+    match /artifacts/{appId}/public/data/rooms/{roomId} {
+
+      function roomDocPath() {
+        return /databases/$(database)/documents/artifacts/$(appId)/public/data/rooms/$(roomId);
+      }
+      function isOwner() {
+        return signedIn() && request.auth.uid == resource.data.ownerUid;
+      }
+      // 방 안의 하위 컬렉션에서 '이 방의 강사인가'를 볼 때 (방 문서를 한 번 읽어 확인)
+      function isRoomTeacher() {
+        return signedIn()
+          && (request.auth.uid == get(roomDocPath()).data.ownerUid
+              || request.auth.uid in get(roomDocPath()).data.teacherUids);
+      }
+      function roomExists() {
+        return exists(roomDocPath());
+      }
+
+      // 방 정보는 학생 화면도 읽어야 하므로 로그인한 사람이면 읽을 수 있다
+      allow read: if signedIn();
+
+      // 새 수업 만들기: 만든 사람이 곧 첫 강사
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.teacherUids.size() == 1
+        && request.auth.uid in request.resource.data.teacherUids
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 120          // UTF-8 바이트 기준(한글 40자)
+        && request.resource.data.teacherHash is string
+        && request.resource.data.teacherHash.size() >= 20
+        && request.resource.data.teacherSalt is string
+        && request.resource.data.teacherIter is int
+        && request.resource.data.teacherAlgo is string
+        && request.resource.data.theme in ['christmas', 'rapunzel', 'meadow']
+        && request.resource.data.bgm in ['xmas', 'tangled', 'wind', 'off']
+        && request.resource.data.showAiFriends is bool
+        && validChatEnabled(request.resource.data)
+        && validMaxWishesPerUser(request.resource.data)
+        && validBannedWords(request.resource.data)
+        && request.resource.data.createdAt is int
+        && request.resource.data.createdAt > 1700000000000;   // 2023년 이후(초 단위·문자열 저장 방지)
+
+      // (1) 강사 설정 변경: 테마·배경음악·가상친구·채팅 켜기/끄기·금지어·수업 이름
+      //     + 우리 반 음악(customTracks, bgmCustomUrl) + 수업 종료(ended, endedAt)
+      allow update: if signedIn()
+        && (request.auth.uid == resource.data.ownerUid || request.auth.uid in resource.data.teacherUids)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['title', 'theme', 'bgm', 'bgmSeq', 'showAiFriends', 'chatEnabled', 'maxWishesPerUser', 'bannedWords', 'updatedAt',
+                       'customTracks', 'bgmCustomUrl', 'ended', 'endedAt'])
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 120
+        && request.resource.data.theme in ['christmas', 'rapunzel', 'meadow']
+        && validBgm(request.resource.data.bgm)
+        && request.resource.data.showAiFriends is bool
+        && validChatEnabled(request.resource.data)
+        && validMaxWishesPerUser(request.resource.data)
+        && validBannedWords(request.resource.data)
+        // 우리 반 음악 목록: 최대 10곡
+        && (!('customTracks' in request.resource.data)
+            || (request.resource.data.customTracks is list
+                && request.resource.data.customTracks.size() <= 10))
+        // 지금 트는 곡 주소(파일 곡이면 null — 목록에서 찾는다)
+        && (!('bgmCustomUrl' in request.resource.data)
+            || request.resource.data.bgmCustomUrl == null
+            || (request.resource.data.bgmCustomUrl is string
+                && request.resource.data.bgmCustomUrl.size() <= 700000))
+        // 수업 종료 표시
+        && (!('ended' in request.resource.data)
+            || request.resource.data.ended is bool)
+        && (!('endedAt' in request.resource.data)
+            || (request.resource.data.endedAt is int
+                && request.resource.data.endedAt > 1700000000000));
+
+      // (2) 다른 기기에서 '수업 코드 + 강사 비밀번호'를 확인한 기기를 강사 기기로 추가
+      //      · 기존 강사 권한은 지울 수 없고(hasAll), 자기 uid만 더할 수 있으며, 최대 6대
+      //      · 비밀번호 해시는 바꿀 수 없다
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['teacherUids', 'teacherClaimedAt', 'updatedAt'])
+        && request.resource.data.teacherUids.size() <= 6
+        && request.auth.uid in request.resource.data.teacherUids
+        && request.resource.data.teacherUids.hasAll(resource.data.teacherUids)
+        && request.resource.data.teacherHash == resource.data.teacherHash
+        && request.resource.data.teacherSalt == resource.data.teacherSalt;
+
+      // (3) 만든 사람은 강사 기기 목록을 정리할 수 있다(자기는 항상 남는다)
+      allow update: if isOwner()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['teacherUids', 'updatedAt'])
+        && request.resource.data.teacherUids.size() <= 6
+        && resource.data.ownerUid in request.resource.data.teacherUids;
+
+      // 방 삭제는 만든 사람 또는 이 방의 강사 기기(비밀번호를 확인해 등록된 기기)
+      //  · 앱은 방 안의 하위 문서(tree_wishes·wishes·chats·players·audio_chunks)를 먼저 지우고,
+      //    방 문서를 마지막에 지운다.
+      allow delete: if signedIn()
+        && (request.auth.uid == resource.data.ownerUid
+            || request.auth.uid in resource.data.teacherUids);
+
+      // ---- 방 안의 컬렉션 ----
+      // 참가자 캐릭터: 자기 문서만 쓰고 지울 수 있다
+      match /players/{uid} {
+        allow read: if signedIn();
+        allow create, update: if signedIn()
+          && roomExists()
+          && uid == request.auth.uid
+          && validName(request.resource.data.name)
+          && request.resource.data.role in ['teacher', 'student']
+          && request.resource.data.x is number
+          && request.resource.data.x >= 0 && request.resource.data.x <= 1
+          && request.resource.data.y is number
+          && request.resource.data.y >= 0 && request.resource.data.y <= 1
+          && request.resource.data.updatedAt is int
+          && (!('customDataUrl' in request.resource.data)
+              || request.resource.data.customDataUrl == null
+              || (request.resource.data.customDataUrl is string
+                  && request.resource.data.customDataUrl.size() <= 200000));
+        // 강사 기기: 참가자가 직접 그린 캐릭터를 '기본 캐릭터'로 되돌리기
+        //   · 바꿀 수 있는 필드는 되돌림에 필요한 것뿐이다 (이름·위치·역할·그 밖의 값은 못 바꾼다)
+        //   · resetToken은 '내 캐릭터가 되돌려졌다'를 그 학생 화면에 알리는 표시다 (앱이 새 값으로 적는다)
+        allow update: if isRoomTeacher()
+          && roomExists()
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['customMode', 'customDataUrl', 'resetToken', 'resetAt', 'resetBy', 'updatedAt'])
+          && request.resource.data.customMode == 'preset'
+          && (!('customDataUrl' in request.resource.data) || request.resource.data.customDataUrl == null)
+          && request.resource.data.resetToken is string
+          && request.resource.data.resetToken.size() >= 1
+          && request.resource.data.resetToken.size() <= 40
+          && request.resource.data.resetAt is int
+          && request.resource.data.resetBy is string
+          && request.resource.data.updatedAt is int;
+
+        // 자기 문서는 언제나 지울 수 있고, 방의 강사 기기는 수업 삭제·참가자 정리를 위해 지울 수 있다
+        allow delete: if signedIn() && (uid == request.auth.uid || isRoomTeacher());
+      }
+
+      // 하늘로 띄운 소원: 누구나 새로 쓰기만, 삭제는 강사 또는 쓴 사람 본인
+      match /wishes/{wishId} {
+        allow read: if signedIn();
+        allow create: if signedIn() && roomExists() && validWishData(request.resource.data);
+        allow delete: if isRoomTeacher()
+          || (signedIn() && resource.data.authorUid == request.auth.uid);
+        allow update: if false;
+      }
+
+      // 나무에 건 소원 카드: 누구나 새로 쓰기만, 삭제는 강사 또는 쓴 사람 본인
+      match /tree_wishes/{wishId} {
+        allow read: if signedIn();
+        allow create: if signedIn() && roomExists() && validWishData(request.resource.data);
+        allow delete: if isRoomTeacher()
+          || (signedIn() && resource.data.authorUid == request.auth.uid);
+        allow update: if false;
+      }
+
+      // 채팅: 누구나 새로 쓰기만, 고치고 지우는 것은 강사 기기만
+      match /chats/{chatId} {
+        allow read: if signedIn();
+        allow create: if signedIn() && roomExists() && validChatData(request.resource.data);
+        allow update, delete: if isRoomTeacher();
+      }
+
+      // 우리 반 음악 파일(최대 5MB)을 384KB씩 나눈 조각
+      //   · 방 문서(1MB 한도)에 파일을 직접 넣으면 잘려서 재생이 안 되므로 조각으로 나눠 둔다
+      //   · 듣는 사람(학생)은 읽기만, 넣고 지우는 것은 강사 기기만
+      match /audio_chunks/{chunkId} {
+        allow read: if signedIn();
+        allow create, update: if isRoomTeacher()
+          && request.resource.data.trackId is string
+          && request.resource.data.trackId.size() >= 1
+          && request.resource.data.trackId.size() <= 40
+          && request.resource.data.index is int
+          && request.resource.data.index >= 0
+          && request.resource.data.index <= 29
+          && request.resource.data.size is int
+          && request.resource.data.data is string
+          && request.resource.data.data.size() <= 700000;      // 조각 하나(약 512KB base64) 한도
+        allow delete: if isRoomTeacher();
+      }
+    }
+
+    // -------------------------------------------------------------
+    // 디강쭈야 비서실 (dgjjuya-office) — 같은 프로젝트(christmas-wish-6bd1a) 공용
+    //   비서실 앱이 쓰는 컬렉션 4개: 직원·메시지·할 일·메모(AI 한도 기록 포함)
+    // -------------------------------------------------------------
+    match /digang_office_secretaries/{docId} { allow read, write: if signedIn(); }
+    match /digang_office_messages/{docId}    { allow read, write: if signedIn(); }
+    match /digang_office_tasks/{docId}       { allow read, write: if signedIn(); }
+    match /digang_office_memos/{docId}       { allow read, write: if signedIn(); }
+
+    // -------------------------------------------------------------
+    // 수업 공유 (jjuyalove/class) — 같은 프로젝트(christmas-wish-6bd1a) 공용
+    //   저장 위치: class_share_links/{linkId}  ← 올린 수업 링크(버튼 이름·주소·시각)
+    //   학생은 읽기만 하고, 링크 등록·삭제는 교사용 화면(?t=1)에서 한다.
+    //   앱의 교사용 화면은 기본 주소(https://jjuyalove.github.io/class/)와 분리되어 있고,
+    //   학생 화면에는 올리기·삭제 버튼이 아예 그려지지 않는다.
+    //
+    //   한계(정직하게 남깁니다)
+    //     Firestore 규칙은 '이 요청이 교사용 화면에서 왔다'를 알 수 없습니다.
+    //     그래서 로그인한 사람이면(익명 로그인 포함) 누구나 쓰고 지울 수 있게 두었습니다.
+    //     christmas-wish처럼 비밀번호 해시를 방 문서에 두고 강사 기기를 등록하는 방식은
+    //     이번 앱이 비밀번호 없이 바로 열리도록 정했으므로 쓰지 않았습니다.
+    //     학생이 개발자 도구를 열어 직접 쓰는 것까지는 막지 못합니다.
+    // -------------------------------------------------------------
+    match /class_share_links/{linkId} {
+      allow read: if signedIn();
+
+      // 올리기: 버튼 이름(1~120바이트)·http(s) 주소·시각·작성자만
+      allow create: if signedIn()
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 120
+        && request.resource.data.url is string
+        && request.resource.data.url.size() >= 8
+        && request.resource.data.url.size() <= 2000
+        && request.resource.data.url.matches('^https?://.*')
+        && request.resource.data.createdAt is int
+        && request.resource.data.createdAt > 1700000000000   // 2023년 이후(초 단위·문자열 저장 방지)
+        && request.resource.data.authorId == request.auth.uid;
+
+      // 고치기: 앱은 링크를 고치지 않는다(올리고 지우기만)
+      allow update: if false;
+
+      // 지우기: 교사용 화면에서만 버튼이 보인다(위 한계 참고)
+      allow delete: if signedIn();
+    }
+
+    // -------------------------------------------------------------
+    // 그 밖의 모든 경로는 막는다(기본 거부).
+    // 예전 단일 방(artifacts/{appId}/public/data/roomConfig/main 등)은 새 버전에서 쓰지 않는다.
+    // -------------------------------------------------------------
+  }
+}
